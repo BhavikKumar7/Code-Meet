@@ -45,25 +45,186 @@ const InterviewChat = ({ roomCode, token }) => {
   };
 
   return (
-    <section style={{ background: "#111827", border: "1px solid #1f2937", borderRadius: 14, padding: 18, display: "flex", flexDirection: "column", minHeight: 300 }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 14 }}>
-        <h3 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}><MessageCircle size={18} /> Interview chat</h3>
-        <span style={{ color: connected ? "#34d399" : "#fbbf24", fontSize: 12 }}>{connected ? `Connected · ${participantCount}/2` : "Connecting…"}</span>
+    <section
+      style={{
+        height: "100%",
+        minHeight: 0,
+        background: "#0b1120",
+        display: "flex",
+        flexDirection: "column",
+        overflow: "hidden",
+      }}
+    >
+      {/* CHAT STATUS */}
+
+      <div
+        style={{
+          padding: "11px 12px",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          borderBottom: "1px solid #1e293b",
+        }}
+      >
+        <span style={{ fontSize: "12px", fontWeight: 600 }}>
+          Interview messages
+        </span>
+
+        <span
+          style={{
+            color: connected ? "#34d399" : "#fbbf24",
+            fontSize: "11px",
+          }}
+        >
+          {connected
+            ? `Connected · ${participantCount}/2`
+            : "Connecting..."}
+        </span>
       </div>
-      <div ref={listRef} style={{ flex: 1, minHeight: 170, maxHeight: 300, overflowY: "auto", display: "flex", flexDirection: "column", gap: 10, marginBottom: 12 }}>
-        {messages.length === 0 ? <p style={{ color: "#94a3b8", fontSize: 13 }}>Messages sent here are visible to both interview participants.</p> : messages.map((item) => (
-          <div key={item.id} style={{ background: "#0f172a", borderRadius: 8, padding: 10 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginBottom: 4 }}>
-              <strong style={{ fontSize: 12, color: "#a5b4fc" }}>{item.username}</strong>
-              <span style={{ fontSize: 11, color: "#64748b" }}>{new Date(item.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
-            </div>
-            <div style={{ color: "#e2e8f0", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{item.message}</div>
+
+      {/* MESSAGES */}
+
+      <div
+        ref={listRef}
+        style={{
+          flex: 1,
+          minHeight: 0,
+          overflowY: "auto",
+          padding: "12px",
+          display: "flex",
+          flexDirection: "column",
+          gap: "12px",
+        }}
+      >
+        {messages.length === 0 ? (
+          <div
+            style={{
+              textAlign: "center",
+              color: "#64748b",
+              fontSize: "12px",
+              lineHeight: 1.6,
+              marginTop: "25px",
+            }}
+          >
+            No messages yet.
+
+            <br />
+
+            Start the interview conversation.
           </div>
-        ))}
+        ) : (
+          messages.map((item, index) => (
+            <div
+              key={item.id ?? `${item.createdAt}-${index}`}
+              style={{
+                background: "#111827",
+                border: "1px solid #1e293b",
+                borderRadius: "9px",
+                padding: "10px",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  gap: "8px",
+                  marginBottom: "6px",
+                }}
+              >
+                <strong
+                  style={{
+                    fontSize: "11px",
+                    color: "#a5b4fc",
+                  }}
+                >
+                  {item.username}
+                </strong>
+
+                <span
+                  style={{
+                    fontSize: "10px",
+                    color: "#64748b",
+                  }}
+                >
+                  {new Date(item.createdAt).toLocaleTimeString(
+                    [],
+                    {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    }
+                  )}
+                </span>
+              </div>
+
+              <div
+                style={{
+                  color: "#e2e8f0",
+                  fontSize: "12px",
+                  lineHeight: 1.6,
+                  whiteSpace: "pre-wrap",
+                  overflowWrap: "anywhere",
+                }}
+              >
+                {item.message}
+              </div>
+            </div>
+          ))
+        )}
       </div>
-      <form onSubmit={sendMessage} style={{ display: "flex", gap: 8 }}>
-        <input value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={2000} placeholder="Send a message…" style={{ flex: 1, minWidth: 0, padding: "10px 12px", background: "#0f172a", border: "1px solid #334155", borderRadius: 8, color: "#fff" }} />
-        <button type="submit" disabled={!connected || !draft.trim()} aria-label="Send message" style={{ padding: "10px 12px", background: "#4f46e5", border: 0, borderRadius: 8, color: "white", cursor: "pointer" }}><Send size={16} /></button>
+
+      {/* MESSAGE INPUT */}
+
+      <form
+        onSubmit={sendMessage}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: "8px",
+          padding: "10px",
+          borderTop: "1px solid #1e293b",
+          background: "#0f172a",
+        }}
+      >
+        <input
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          maxLength={2000}
+          placeholder="Message..."
+          style={{
+            flex: 1,
+            minWidth: 0,
+            padding: "10px",
+            background: "#111827",
+            border: "1px solid #334155",
+            borderRadius: "8px",
+            color: "#fff",
+            outline: "none",
+            fontSize: "12px",
+          }}
+        />
+
+        <button
+          type="submit"
+          disabled={!connected || !draft.trim()}
+          aria-label="Send message"
+          style={{
+            width: "36px",
+            height: "36px",
+            flexShrink: 0,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            background: "#4f46e5",
+            border: "none",
+            borderRadius: "8px",
+            color: "white",
+            cursor: "pointer",
+            opacity:
+              !connected || !draft.trim() ? 0.5 : 1,
+          }}
+        >
+          <Send size={16} />
+        </button>
       </form>
     </section>
   );

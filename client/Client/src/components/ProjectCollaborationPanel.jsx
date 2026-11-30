@@ -7,7 +7,11 @@ import {
   Circle,
   Shield,
   RefreshCw,
+  PhoneCall,
 } from "lucide-react";
+
+import VideoCallRoom from "./VideoCallRoom";
+
 import {
   getProjectMessages,
   sendProjectMessage,
@@ -247,6 +251,14 @@ const ProjectCollaborationPanel = ({
         </button>
         <button
           type="button"
+          style={panelButtonStyle(activeTab === "call")}
+          onClick={() => setActiveTab("call")}
+          aria-pressed={activeTab === "call"}
+        >
+          <PhoneCall size={15} /> Call
+        </button>
+        <button
+          type="button"
           style={panelButtonStyle(activeTab === "members")}
           onClick={() => setActiveTab("members")}
           aria-pressed={activeTab === "members"}
@@ -338,7 +350,7 @@ const ProjectCollaborationPanel = ({
             </button>
           </div>
         </div>
-      ) : (
+      ) : activeTab === "members" ? (
         <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "12px" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "12px" }}>
             <div style={{ color: "#e2e8f0", fontSize: "12px", fontWeight: 700 }}>Project members</div>
@@ -420,6 +432,22 @@ const ProjectCollaborationPanel = ({
               );
             })
           )}
+        </div>
+      ) : (
+        <div
+          style={{
+            flex: 1,
+            minHeight: 0,
+            overflowY: "auto",
+            padding: "12px",
+          }}
+        >
+          <VideoCallRoom
+            roomType="project"
+            roomId={projectId}
+            token={token}
+            maxParticipants={4}
+          />
         </div>
       )}
     </aside>

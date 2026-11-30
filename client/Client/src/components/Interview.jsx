@@ -8,8 +8,11 @@ import {
   Copy,
   Users,
   ArrowRight,
+  MessageSquare,
+  PhoneCall,
 } from "lucide-react";
 
+import VideoCallRoom from "./VideoCallRoom";
 import CodeEditor from "./CodeEditor";
 import InterviewChat from "./InterviewChat";
 import axios from "axios";
@@ -42,6 +45,8 @@ const getTokenUserId = (token) => {
 const Interview = ({ projectId, token, onNavigate }) => {
   const currentUserId = getTokenUserId(token);
 
+  const [activeRightTab, setActiveRightTab] = useState("chat");
+
   // Entry and configuration
   const [durationMinutes, setDurationMinutes] = useState(DEFAULT_DURATION);
   const [entryMode, setEntryMode] = useState("choose");
@@ -64,6 +69,7 @@ const Interview = ({ projectId, token, onNavigate }) => {
 }`);
 
   const [output, setOutput] = useState("");
+  const [stdin, setStdin] = useState("");
   const [isRunning, setIsRunning] = useState(false);
 
   // Evaluation
@@ -371,7 +377,7 @@ const Interview = ({ projectId, token, onNavigate }) => {
           code,
           language: "java",
           fileName: "Main.java",
-          stdin: "",
+          stdin: stdin,
         },
         {
           headers: {
@@ -745,9 +751,12 @@ const Interview = ({ projectId, token, onNavigate }) => {
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "minmax(0, 1fr) 360px",
-            gap: "20px",
-            alignItems: "start",
+            gridTemplateColumns: "minmax(0, 1fr) 340px",
+            gap: "16px",
+            alignItems: "stretch",
+            minWidth: 0,
+            height: "calc(100vh - 150px)",
+            minHeight: "600px",
           }}
         >
           {/* LEFT SIDE */}
@@ -759,6 +768,8 @@ const Interview = ({ projectId, token, onNavigate }) => {
               borderRadius: "14px",
               padding: "28px",
               minWidth: 0,
+              minHeight: 0,
+              overflowY: "auto",
             }}
           >
             <h2 style={{ marginTop: 0 }}>
@@ -1097,6 +1108,85 @@ const Interview = ({ projectId, token, onNavigate }) => {
               />
             </div>
 
+
+            {/* CUSTOM INPUT / STDIN */}
+
+            <div
+              style={{
+                marginTop: 18,
+                padding: 16,
+                background: "#0f172a",
+                border: "1px solid #1f2937",
+                borderRadius: 10,
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  marginBottom: 10,
+                }}
+              >
+                <label
+                  style={{
+                    color: "#e2e8f0",
+                    fontSize: 13,
+                    fontWeight: 600,
+                  }}
+                >
+                  CUSTOM INPUT (STDIN)
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => setStdin("")}
+                  style={{
+                    background: "transparent",
+                    border: "none",
+                    color: "#818cf8",
+                    cursor: "pointer",
+                    fontSize: 12,
+                  }}
+                >
+                  Clear
+                </button>
+              </div>
+
+              <textarea
+                value={stdin}
+                onChange={(e) => setStdin(e.target.value)}
+                placeholder={"Enter input values here...\nExample:\n5\n10"}
+                rows={4}
+                spellCheck={false}
+                style={{
+                  width: "100%",
+                  boxSizing: "border-box",
+                  resize: "vertical",
+                  background: "#020617",
+                  color: "#e2e8f0",
+                  border: "1px solid #334155",
+                  borderRadius: 8,
+                  padding: 12,
+                  outline: "none",
+                  fontFamily: "monospace",
+                  fontSize: 13,
+                  lineHeight: 1.6,
+                }}
+              />
+
+              <p
+                style={{
+                  color: "#64748b",
+                  fontSize: 11,
+                  margin: "8px 0 0",
+                }}
+              >
+                Enter test-case values that your program reads from System.in.
+              </p>
+            </div>
+
+
             {/* RUN CODE */}
 
             <button
@@ -1141,14 +1231,116 @@ const Interview = ({ projectId, token, onNavigate }) => {
             </div>
           </div>
 
-          {/* RIGHT SIDE - CHAT */}
+          {/* RIGHT SIDE - COLLABORATION PANEL */}
 
-          <div style={{ minWidth: 0 }}>
-            <InterviewChat
-              roomCode={session.roomCode}
-              token={token}
-            />
-          </div>
+          <aside
+            style={{
+              minWidth: 0,
+              minHeight: 0,
+              height: "100%",
+              display: "flex",
+              flexDirection: "column",
+              background: "#0b1120",
+              border: "1px solid #1e293b",
+              borderRadius: "12px",
+              overflow: "hidden",
+              color: "#e2e8f0",
+            }}
+          >
+            {/* PANEL HEADER */}
+
+            <div
+              style={{
+                height: "48px",
+                flexShrink: 0,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                padding: "0 14px",
+                background: "#0f172a",
+                borderBottom: "1px solid #1e293b",
+              }}
+            >
+              <span style={{ fontSize: "13px", fontWeight: 700 }}>
+                Collaboration
+              </span>
+
+              <span
+                style={{
+                  fontSize: "11px",
+                  color: session.candidateId ? "#86efac" : "#fbbf24",
+                }}
+              >
+                {session.candidateId
+                  ? "2 participants"
+                  : "Waiting for participant"}
+              </span>
+            </div>
+
+            {/* TABS */}
+
+            <div
+              style={{
+                display: "flex",
+                flexShrink: 0,
+                borderBottom: "1px solid #1e293b",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setActiveRightTab("chat")}
+                style={panelButtonStyle(activeRightTab === "chat")}
+              >
+                <MessageSquare size={15} />
+                Chat
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveRightTab("call")}
+                style={panelButtonStyle(activeRightTab === "call")}
+              >
+                <PhoneCall size={15} />
+                Call
+              </button>
+            </div>
+
+            {/* CHAT PANEL */}
+
+            {activeRightTab === "chat" ? (
+              <div
+                style={{
+                  flex: 1,
+                  minHeight: 0,
+                  overflow: "hidden",
+                }}
+              >
+                <InterviewChat
+                  roomCode={session.roomCode}
+                  token={token}
+                />
+              </div>
+            ) : (
+
+              /* AUDIO / VIDEO CALL PANEL */
+
+              <div
+                style={{
+                  flex: 1,
+                  minHeight: 0,
+                  overflowY: "auto",
+                  padding: "12px",
+                }}
+              >
+                <VideoCallRoom
+                  roomType="interview"
+                  roomId={session.roomCode}
+                  token={token}
+                  maxParticipants={2}
+                />
+              </div>
+            )}
+          </aside>
         </div>
       )}
     </div>
@@ -1240,5 +1432,23 @@ const buttonStyle = {
   cursor: "pointer",
   fontWeight: 600,
 };
+
+const panelButtonStyle = (active) => ({
+  flex: 1,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: "7px",
+  padding: "12px 8px",
+  border: "none",
+  borderBottom: active
+    ? "2px solid #818cf8"
+    : "2px solid transparent",
+  background: active ? "#172033" : "transparent",
+  color: active ? "#e0e7ff" : "#94a3b8",
+  fontSize: "12px",
+  fontWeight: 600,
+  cursor: "pointer",
+});
 
 export default Interview;

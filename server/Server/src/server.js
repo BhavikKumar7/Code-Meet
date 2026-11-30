@@ -6,6 +6,7 @@ import cors from "cors";
 import "./collaborationSocket.js";
 import "./chatSocket.js";
 import "./notificationSocket.js";
+import "./callSignalingSocket.js";
 
 import codeRoutes from "./routes/code.routes.js";
 import authRoutes from "./routes/auth.routes.js";
