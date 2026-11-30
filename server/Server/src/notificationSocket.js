@@ -1,12 +1,20 @@
+
 import jwt from "jsonwebtoken";
 import { WebSocket, WebSocketServer } from "ws";
 
-const PORT = 1236;
-
-const notificationWss = new WebSocketServer({ port: PORT });
+// Shared HTTP server handles the network connection.
+// Main server routes /notifications to this WebSocket server.
+export const notificationWss = new WebSocketServer({
+  noServer: true,
+  maxPayload: 64 * 1024,
+});
 
 // Map: authenticated user ID -> their connected WebSocket clients
 const userSockets = new Map();
+
+notificationWss.on("error", (error) => {
+  console.error("Notification WebSocket server error:", error);
+});
 
 notificationWss.on("connection", (socket) => {
   let authenticatedUserId = null;
@@ -28,13 +36,18 @@ notificationWss.on("connection", (socket) => {
         return;
       }
 
+      if (!process.env.JWT_SECRET) {
+        socket.close(1011, "Server authentication is not configured");
+        return;
+      }
+
       try {
         const decoded = jwt.verify(
           message.token,
           process.env.JWT_SECRET
         );
 
-        const userId = Number(decoded.userId);
+        const userId = Number(decoded.userId ?? decoded.id);
 
         if (!Number.isInteger(userId) || userId <= 0) {
           socket.close(1008, "Invalid user");
@@ -50,10 +63,14 @@ notificationWss.on("connection", (socket) => {
         userSockets.get(userId).add(socket);
 
         socket.send(
-          JSON.stringify({ type: "AUTHENTICATED" })
+          JSON.stringify({
+            type: "AUTHENTICATED",
+          })
         );
 
-        console.log(`Notification WebSocket connected: user ${userId}`);
+        console.log(
+          `Notification WebSocket connected: user ${userId}`
+        );
       } catch {
         socket.close(1008, "Invalid or expired token");
       }
@@ -61,7 +78,8 @@ notificationWss.on("connection", (socket) => {
       return;
     }
 
-    // Clients cannot use this socket to send notifications to other users.
+    // Authenticated clients cannot send notifications
+    // to other users through this socket.
   });
 
   socket.on("close", () => {
@@ -83,7 +101,10 @@ notificationWss.on("connection", (socket) => {
   });
 
   socket.on("error", (error) => {
-    console.error("Notification WebSocket error:", error.message);
+    console.error(
+      `Notification WebSocket client error (user ${authenticatedUserId}):`,
+      error.message
+    );
   });
 });
 
@@ -100,9 +121,16 @@ export const broadcastNotification = (userId, notification) => {
 
   for (const socket of sockets) {
     if (socket.readyState === WebSocket.OPEN) {
-      socket.send(payload);
+      try {
+        socket.send(payload);
+      } catch (error) {
+        console.error(
+          "Failed to send notification:",
+          error.message
+        );
+      }
     }
   }
 };
 
-console.log(`Notification WebSocket running on port ${PORT}`);
+console.log("Notification WebSocket initialized");

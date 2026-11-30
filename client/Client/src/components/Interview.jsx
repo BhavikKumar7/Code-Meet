@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from "react";
 import {
   Play,
@@ -28,6 +27,8 @@ import {
 
 const MIN_DURATION = 20;
 const DEFAULT_DURATION = 30;
+
+const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
 const getTokenUserId = (token) => {
   try {
@@ -372,7 +373,7 @@ const Interview = ({ projectId, token, onNavigate }) => {
       setOutput("");
 
       const response = await axios.post(
-        "http://localhost:5000/api/code/run",
+        `${API_URL}/code/run`,
         {
           code,
           language: "java",

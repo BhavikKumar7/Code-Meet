@@ -10,7 +10,12 @@ import axios from "axios";
 import { getToken, removeToken } from "../services/authStorage";
 import { markNotificationRead } from "../services/notificationApi";
 
-const API_URL = "http://localhost:5000/api";
+const API_URL =
+  import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+
+const NOTIFICATION_WS_URL =
+  import.meta.env.VITE_NOTIFICATION_URL ||
+  "ws://localhost:5000/notifications";
 
 const getCurrentUser = (token) => {
   try {
@@ -23,9 +28,13 @@ const getCurrentUser = (token) => {
       .replace(/-/g, "+")
       .replace(/_/g, "/");
 
+    const paddedPayload =
+      normalizedPayload +
+      "=".repeat((4 - (normalizedPayload.length % 4)) % 4);
+
     const decoded = JSON.parse(
       decodeURIComponent(
-        Array.from(atob(normalizedPayload))
+        Array.from(atob(paddedPayload))
           .map((char) =>
             `%${char.charCodeAt(0).toString(16).padStart(2, "0")}`
           )
@@ -34,7 +43,11 @@ const getCurrentUser = (token) => {
     );
 
     return {
-      name: decoded.name || decoded.username || decoded.email || "User",
+      name:
+        decoded.name ||
+        decoded.username ||
+        decoded.email ||
+        "User",
       username: decoded.username || "",
       email: decoded.email || "",
     };
@@ -53,6 +66,7 @@ const Topbar = ({ projects = [], onSelectProject }) => {
   const user = getCurrentUser(token);
 
   const displayName = user?.name || "User";
+
   const avatarLetter =
     displayName.trim().charAt(0).toUpperCase() || "U";
 
@@ -66,25 +80,87 @@ const Topbar = ({ projects = [], onSelectProject }) => {
     (notification) => !notification.isRead
   ).length;
 
-
+  // Notification WebSocket connection.
   useEffect(() => {
     const currentToken = getToken();
 
     if (!currentToken) {
+      setNotifications([]);
       return;
     }
 
-    let socket;
-    let reconnectTimer;
+    let socket = null;
+    let reconnectTimer = null;
     let cancelled = false;
+    let authenticated = false;
+
+    const fetchNotifications = async () => {
+      try {
+        const response = await axios.get(
+          `${API_URL}/notifications`,
+          {
+            headers: {
+              Authorization: `Bearer ${currentToken}`,
+            },
+          }
+        );
+
+        if (cancelled) return;
+
+        const data = response.data?.notifications;
+
+        if (Array.isArray(data)) {
+          setNotifications((previous) => {
+            // Merge the API response with any notifications
+            // received while the request was running.
+            const merged = new Map();
+
+            data.forEach((item) => {
+              merged.set(String(item.id), item);
+            });
+
+            previous.forEach((item) => {
+              if (!merged.has(String(item.id))) {
+                merged.set(String(item.id), item);
+              }
+            });
+
+            return Array.from(merged.values()).sort(
+              (a, b) =>
+                new Date(b.createdAt || 0).getTime() -
+                new Date(a.createdAt || 0).getTime()
+            );
+          });
+        }
+      } catch (error) {
+        if (!cancelled) {
+          console.error(
+            "Failed to fetch notifications:",
+            error
+          );
+        }
+      }
+    };
 
     const connect = () => {
       if (cancelled) return;
 
-      socket = new WebSocket("ws://localhost:1236");
+      authenticated = false;
+
+      try {
+        socket = new WebSocket(NOTIFICATION_WS_URL);
+      } catch (error) {
+        console.error(
+          "Failed to create notification WebSocket:",
+          error
+        );
+
+        reconnectTimer = setTimeout(connect, 3000);
+        return;
+      }
 
       socket.onopen = () => {
-        console.log("Notification WebSocket connected");
+        if (cancelled) return;
 
         socket.send(
           JSON.stringify({
@@ -95,26 +171,14 @@ const Topbar = ({ projects = [], onSelectProject }) => {
       };
 
       socket.onmessage = async (event) => {
+        if (cancelled) return;
+
         try {
           const payload = JSON.parse(event.data);
 
-          // After authentication, refresh the list to recover
-          // notifications that may have arrived while disconnected.
           if (payload.type === "AUTHENTICATED") {
-            const response = await axios.get(
-              `${API_URL}/notifications`,
-              {
-                headers: {
-                  Authorization: `Bearer ${currentToken}`,
-                },
-              }
-            );
-
-            if (!cancelled) {
-              const data = response.data?.notifications;
-              setNotifications(Array.isArray(data) ? data : []);
-            }
-
+            authenticated = true;
+            await fetchNotifications();
             return;
           }
 
@@ -125,10 +189,10 @@ const Topbar = ({ projects = [], onSelectProject }) => {
             const newNotification = payload.notification;
 
             setNotifications((previous) => {
-              // Avoid duplicate entries if an event is delivered twice.
               const withoutDuplicate = previous.filter(
                 (item) =>
-                  String(item.id) !== String(newNotification.id)
+                  String(item.id) !==
+                  String(newNotification.id)
               );
 
               return [newNotification, ...withoutDuplicate].sort(
@@ -140,7 +204,7 @@ const Topbar = ({ projects = [], onSelectProject }) => {
           }
         } catch (error) {
           console.error(
-            "Failed to process notification WebSocket message:",
+            "Failed to process notification:",
             error
           );
         }
@@ -151,11 +215,9 @@ const Topbar = ({ projects = [], onSelectProject }) => {
       };
 
       socket.onclose = () => {
-        if (!cancelled) {
-          console.log(
-            "Notification WebSocket disconnected. Reconnecting..."
-          );
+        authenticated = false;
 
+        if (!cancelled) {
           reconnectTimer = setTimeout(connect, 3000);
         }
       };
@@ -166,10 +228,13 @@ const Topbar = ({ projects = [], onSelectProject }) => {
     return () => {
       cancelled = true;
       clearTimeout(reconnectTimer);
-      socket?.close();
+
+      if (socket) {
+        socket.onclose = null;
+        socket.close();
+      }
     };
   }, []);
-
 
   const handleLogout = () => {
     removeToken();
@@ -181,8 +246,10 @@ const Topbar = ({ projects = [], onSelectProject }) => {
     if (typeof onSelectProject === "function") {
       onSelectProject(project);
     } else {
-      // Fallback if the parent has not yet passed the callback.
-      localStorage.setItem("selectedProject", JSON.stringify(project));
+      localStorage.setItem(
+        "selectedProject",
+        JSON.stringify(project)
+      );
       window.location.reload();
     }
 
@@ -197,7 +264,7 @@ const Topbar = ({ projects = [], onSelectProject }) => {
 
       setNotifications((current) =>
         current.map((item) =>
-          item.id === notification.id
+          String(item.id) === String(notification.id)
             ? { ...item, isRead: true }
             : item
         )

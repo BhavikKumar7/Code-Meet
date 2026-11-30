@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-const SIGNALING_URL = "ws://localhost:1237";
+const SIGNALING_URL =
+  import.meta.env.VITE_SIGNALING_URL ||
+  "ws://localhost:5000/signaling";
 
 const ICE_SERVERS = {
   iceServers: [
     { urls: "stun:stun.l.google.com:19302" },
     { urls: "stun:stun1.l.google.com:19302" },
+
+    // Add a TURN server here for reliable connections across
+    // restrictive NATs and firewalls.
   ],
 };
 
@@ -15,6 +20,7 @@ export const useWebRTCCall = ({ roomType, roomId, token }) => {
   const peerConnectionsRef = useRef(new Map());
   const pendingCandidatesRef = useRef(new Map());
   const selfIdRef = useRef(null);
+  const joiningRef = useRef(false);
 
   const [localStream, setLocalStream] = useState(null);
   const [remoteStreams, setRemoteStreams] = useState({});
@@ -25,20 +31,51 @@ export const useWebRTCCall = ({ roomType, roomId, token }) => {
   const [cameraOff, setCameraOff] = useState(false);
   const [error, setError] = useState("");
 
-  const sendSignal = useCallback((targetUserId, signalType, signal) => {
-    const socket = socketRef.current;
+  // Stop local media and close all peer connections.
+  const cleanupMedia = useCallback(() => {
+    peerConnectionsRef.current.forEach((pc) => {
+      pc.ontrack = null;
+      pc.onicecandidate = null;
+      pc.onconnectionstatechange = null;
+      pc.close();
+    });
 
-    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    peerConnectionsRef.current.clear();
+    pendingCandidatesRef.current.clear();
 
-    socket.send(
-      JSON.stringify({
-        type: "signal",
-        targetUserId,
-        signalType,
-        signal,
-      })
-    );
+    localStreamRef.current?.getTracks().forEach((track) => {
+      track.stop();
+    });
+
+    localStreamRef.current = null;
+    selfIdRef.current = null;
+
+    setLocalStream(null);
+    setRemoteStreams({});
+    setParticipants([]);
+    setMuted(false);
+    setCameraOff(false);
   }, []);
+
+  const sendSignal = useCallback(
+    (targetUserId, signalType, signal) => {
+      const socket = socketRef.current;
+
+      if (!socket || socket.readyState !== WebSocket.OPEN) {
+        return;
+      }
+
+      socket.send(
+        JSON.stringify({
+          type: "signal",
+          targetUserId,
+          signalType,
+          signal,
+        })
+      );
+    },
+    []
+  );
 
   const removePeer = useCallback((peerId) => {
     const pc = peerConnectionsRef.current.get(peerId);
@@ -46,7 +83,9 @@ export const useWebRTCCall = ({ roomType, roomId, token }) => {
     if (pc) {
       pc.ontrack = null;
       pc.onicecandidate = null;
+      pc.onconnectionstatechange = null;
       pc.close();
+
       peerConnectionsRef.current.delete(peerId);
     }
 
@@ -63,132 +102,164 @@ export const useWebRTCCall = ({ roomType, roomId, token }) => {
     );
   }, []);
 
-  const createPeerConnection = useCallback((peerId) => {
-    const existing = peerConnectionsRef.current.get(peerId);
-    if (existing) return existing;
+  const createPeerConnection = useCallback(
+    (peerId) => {
+      const existing = peerConnectionsRef.current.get(peerId);
 
-    const pc = new RTCPeerConnection(ICE_SERVERS);
-    const stream = localStreamRef.current;
+      if (existing) {
+        return existing;
+      }
 
-    if (stream) {
-      stream.getTracks().forEach((track) => {
-        pc.addTrack(track, stream);
-      });
-    }
+      const pc = new RTCPeerConnection(ICE_SERVERS);
+      const stream = localStreamRef.current;
 
-    pc.onicecandidate = (event) => {
-      if (event.candidate) {
-        sendSignal(
-          peerId,
-          "ice-candidate",
-          event.candidate.toJSON()
+      if (stream) {
+        stream.getTracks().forEach((track) => {
+          pc.addTrack(track, stream);
+        });
+      }
+
+      pc.onicecandidate = (event) => {
+        if (event.candidate) {
+          sendSignal(
+            peerId,
+            "ice-candidate",
+            event.candidate.toJSON()
+          );
+        }
+      };
+
+      pc.ontrack = (event) => {
+        const remoteStream = event.streams?.[0];
+
+        if (remoteStream) {
+          setRemoteStreams((current) => ({
+            ...current,
+            [peerId]: remoteStream,
+          }));
+        }
+      };
+
+      pc.onconnectionstatechange = () => {
+        if (
+          pc.connectionState === "failed" ||
+          pc.connectionState === "closed"
+        ) {
+          removePeer(peerId);
+        }
+      };
+
+      peerConnectionsRef.current.set(peerId, pc);
+
+      return pc;
+    },
+    [removePeer, sendSignal]
+  );
+
+  const createOffer = useCallback(
+    async (peerId) => {
+      try {
+        const pc = createPeerConnection(peerId);
+
+        if (pc.signalingState !== "stable") {
+          return;
+        }
+
+        const offer = await pc.createOffer();
+
+        await pc.setLocalDescription(offer);
+
+        sendSignal(peerId, "offer", pc.localDescription);
+      } catch (err) {
+        console.error("WebRTC offer error:", err);
+        setError(
+          "Could not establish a connection with a participant."
         );
       }
-    };
+    },
+    [createPeerConnection, sendSignal]
+  );
 
-    pc.ontrack = (event) => {
-      const [remoteStream] = event.streams;
+  const handleSignal = useCallback(
+    async (message) => {
+      const peerId = Number(message.fromUserId);
 
-      if (remoteStream) {
-        setRemoteStreams((current) => ({
-          ...current,
-          [peerId]: remoteStream,
-        }));
-      }
-    };
-
-    pc.onconnectionstatechange = () => {
-      if (
-        pc.connectionState === "failed" ||
-        pc.connectionState === "closed"
-      ) {
-        removePeer(peerId);
-      }
-    };
-
-    peerConnectionsRef.current.set(peerId, pc);
-    return pc;
-  }, [removePeer, sendSignal]);
-
-  const createOffer = useCallback(async (peerId) => {
-    try {
-      const pc = createPeerConnection(peerId);
-
-      if (pc.signalingState !== "stable") return;
-
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-
-      sendSignal(peerId, "offer", pc.localDescription);
-    } catch (err) {
-      console.error("WebRTC offer error:", err);
-      setError("Could not establish a connection with a participant.");
-    }
-  }, [createPeerConnection, sendSignal]);
-
-  const handleSignal = useCallback(async (message) => {
-    const peerId = Number(message.fromUserId);
-
-    if (!Number.isInteger(peerId)) return;
-
-    try {
-      const pc = createPeerConnection(peerId);
-
-      if (message.signalType === "offer") {
-        await pc.setRemoteDescription(
-          new RTCSessionDescription(message.signal)
-        );
-
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-
-        sendSignal(peerId, "answer", pc.localDescription);
+      if (!Number.isSafeInteger(peerId)) {
+        return;
       }
 
-      if (message.signalType === "answer") {
-        if (pc.signalingState === "have-local-offer") {
+      try {
+        const pc = createPeerConnection(peerId);
+
+        if (message.signalType === "offer") {
           await pc.setRemoteDescription(
             new RTCSessionDescription(message.signal)
           );
+
+          const answer = await pc.createAnswer();
+
+          await pc.setLocalDescription(answer);
+
+          sendSignal(peerId, "answer", pc.localDescription);
+        } else if (message.signalType === "answer") {
+          if (pc.signalingState === "have-local-offer") {
+            await pc.setRemoteDescription(
+              new RTCSessionDescription(message.signal)
+            );
+          }
+        } else if (message.signalType === "ice-candidate") {
+          const candidate = new RTCIceCandidate(message.signal);
+
+          if (pc.remoteDescription) {
+            await pc.addIceCandidate(candidate);
+          } else {
+            const pending =
+              pendingCandidatesRef.current.get(peerId) || [];
+
+            pending.push(candidate);
+            pendingCandidatesRef.current.set(peerId, pending);
+          }
         }
-      }
 
-      if (message.signalType === "ice-candidate") {
-        const candidate = new RTCIceCandidate(message.signal);
+        // Apply ICE candidates that arrived before the remote description.
+        const pending =
+          pendingCandidatesRef.current.get(peerId) || [];
 
-        if (pc.remoteDescription) {
-          await pc.addIceCandidate(candidate);
-        } else {
-          const pending =
-            pendingCandidatesRef.current.get(peerId) || [];
+        if (pc.remoteDescription && pending.length > 0) {
+          for (const candidate of pending) {
+            try {
+              await pc.addIceCandidate(candidate);
+            } catch (candidateError) {
+              console.error(
+                "Pending ICE candidate error:",
+                candidateError
+              );
+            }
+          }
 
-          pending.push(candidate);
-          pendingCandidatesRef.current.set(peerId, pending);
-        }
-      }
-
-      const pending =
-        pendingCandidatesRef.current.get(peerId) || [];
-
-      if (pc.remoteDescription && pending.length) {
-        for (const candidate of pending) {
-          await pc.addIceCandidate(candidate);
+          pendingCandidatesRef.current.delete(peerId);
         }
 
-        pendingCandidatesRef.current.delete(peerId);
-      }
+        setParticipants((current) =>
+          current.includes(peerId)
+            ? current
+            : [...current, peerId]
+        );
+      } catch (err) {
+        console.error("WebRTC signaling error:", err);
 
-      setParticipants((current) =>
-        current.includes(peerId) ? current : [...current, peerId]
-      );
-    } catch (err) {
-      console.error("WebRTC signaling error:", err);
-      setError("A connection error occurred with another participant.");
-    }
-  }, [createPeerConnection, sendSignal]);
+        setError(
+          "A connection error occurred with another participant."
+        );
+      }
+    },
+    [createPeerConnection, sendSignal]
+  );
 
   const joinCall = useCallback(async () => {
-    if (connecting || connected) return;
+    if (joiningRef.current || connected) {
+      return;
+    }
 
     if (!token || !roomType || !roomId) {
       setError("Missing call room or authentication details.");
@@ -196,10 +267,13 @@ export const useWebRTCCall = ({ roomType, roomId, token }) => {
     }
 
     if (!navigator.mediaDevices?.getUserMedia) {
-      setError("Camera and microphone access requires HTTPS or localhost.");
+      setError(
+        "Camera and microphone access requires HTTPS or localhost."
+      );
       return;
     }
 
+    joiningRef.current = true;
     setConnecting(true);
     setError("");
 
@@ -209,10 +283,17 @@ export const useWebRTCCall = ({ roomType, roomId, token }) => {
         video: true,
       });
 
+      // The user may have left while the permission prompt was open.
+      if (!joiningRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+
       localStreamRef.current = stream;
       setLocalStream(stream);
 
       const url = new URL(SIGNALING_URL);
+
       url.searchParams.set("token", token);
       url.searchParams.set("roomType", roomType);
       url.searchParams.set("roomId", String(roomId));
@@ -231,32 +312,46 @@ export const useWebRTCCall = ({ roomType, roomId, token }) => {
 
         if (message.type === "error") {
           setError(message.message || "Call connection failed.");
+          socket.close();
           return;
         }
 
         if (message.type === "room-joined") {
           const myId = Number(message.selfId);
+
+          if (!Number.isSafeInteger(myId)) {
+            setError("The signaling server returned an invalid user ID.");
+            socket.close();
+            return;
+          }
+
           selfIdRef.current = myId;
 
-          const peers = (message.peers || []).map(Number);
-          setParticipants(peers);
+          const peers = (message.peers || [])
+            .map(Number)
+            .filter(Number.isSafeInteger);
 
+          setParticipants(peers);
           setConnected(true);
           setConnecting(false);
 
-          // Only the lower user ID creates the initial offer.
+          // The lower user ID creates the initial offer.
           for (const peerId of peers) {
             if (myId < peerId) {
               await createOffer(peerId);
             }
           }
-        }
-
-        if (message.type === "peer-joined") {
+        } else if (message.type === "peer-joined") {
           const peerId = Number(message.userId);
 
+          if (!Number.isSafeInteger(peerId)) {
+            return;
+          }
+
           setParticipants((current) =>
-            current.includes(peerId) ? current : [...current, peerId]
+            current.includes(peerId)
+              ? current
+              : [...current, peerId]
           );
 
           if (
@@ -265,25 +360,36 @@ export const useWebRTCCall = ({ roomType, roomId, token }) => {
           ) {
             await createOffer(peerId);
           }
-        }
+        } else if (message.type === "peer-left") {
+          const peerId = Number(message.userId);
 
-        if (message.type === "peer-left") {
-          removePeer(Number(message.userId));
-        }
-
-        if (message.type === "signal") {
+          if (Number.isSafeInteger(peerId)) {
+            removePeer(peerId);
+          }
+        } else if (message.type === "signal") {
           await handleSignal(message);
         }
       };
 
       socket.onerror = () => {
-        setError("Unable to connect to the call signaling server.");
+        setError(
+          "Unable to connect to the call signaling server."
+        );
+
         setConnecting(false);
+        socket.close();
       };
 
       socket.onclose = () => {
-        setConnected(false);
-        setConnecting(false);
+        if (socketRef.current === socket) {
+          socketRef.current = null;
+          joiningRef.current = false;
+
+          setConnected(false);
+          setConnecting(false);
+
+          cleanupMedia();
+        }
       };
     } catch (err) {
       console.error("Unable to join call:", err);
@@ -296,13 +402,12 @@ export const useWebRTCCall = ({ roomType, roomId, token }) => {
         setError(err.message || "Unable to start the call.");
       }
 
-      localStreamRef.current?.getTracks().forEach((track) => track.stop());
-      localStreamRef.current = null;
-      setLocalStream(null);
+      cleanupMedia();
+
+      joiningRef.current = false;
       setConnecting(false);
     }
   }, [
-    connecting,
     connected,
     token,
     roomType,
@@ -310,13 +415,19 @@ export const useWebRTCCall = ({ roomType, roomId, token }) => {
     createOffer,
     handleSignal,
     removePeer,
+    cleanupMedia,
   ]);
 
   const toggleMicrophone = useCallback(() => {
-    const tracks = localStreamRef.current?.getAudioTracks() || [];
-    if (!tracks.length) return;
+    const tracks =
+      localStreamRef.current?.getAudioTracks() || [];
+
+    if (!tracks.length) {
+      return;
+    }
 
     const nextMuted = tracks[0].enabled;
+
     tracks.forEach((track) => {
       track.enabled = !nextMuted;
     });
@@ -325,10 +436,15 @@ export const useWebRTCCall = ({ roomType, roomId, token }) => {
   }, []);
 
   const toggleCamera = useCallback(() => {
-    const tracks = localStreamRef.current?.getVideoTracks() || [];
-    if (!tracks.length) return;
+    const tracks =
+      localStreamRef.current?.getVideoTracks() || [];
+
+    if (!tracks.length) {
+      return;
+    }
 
     const nextCameraOff = tracks[0].enabled;
+
     tracks.forEach((track) => {
       track.enabled = !nextCameraOff;
     });
@@ -337,35 +453,45 @@ export const useWebRTCCall = ({ roomType, roomId, token }) => {
   }, []);
 
   const leaveCall = useCallback(() => {
-    socketRef.current?.close();
+    joiningRef.current = false;
+
+    const socket = socketRef.current;
     socketRef.current = null;
 
-    peerConnectionsRef.current.forEach((pc) => pc.close());
-    peerConnectionsRef.current.clear();
-    pendingCandidatesRef.current.clear();
+    if (socket) {
+      socket.close();
+    }
 
-    localStreamRef.current?.getTracks().forEach((track) => track.stop());
-    localStreamRef.current = null;
-    selfIdRef.current = null;
+    cleanupMedia();
 
-    setLocalStream(null);
-    setRemoteStreams({});
-    setParticipants([]);
     setConnected(false);
     setConnecting(false);
-    setMuted(false);
-    setCameraOff(false);
     setError("");
-  }, []);
+  }, [cleanupMedia]);
 
   useEffect(() => {
     return () => {
-      socketRef.current?.close();
+      joiningRef.current = false;
 
-      peerConnectionsRef.current.forEach((pc) => pc.close());
+      const socket = socketRef.current;
+      socketRef.current = null;
+
+      if (socket) {
+        socket.close();
+      }
+
+      peerConnectionsRef.current.forEach((pc) => {
+        pc.close();
+      });
+
       peerConnectionsRef.current.clear();
+      pendingCandidatesRef.current.clear();
 
-      localStreamRef.current?.getTracks().forEach((track) => track.stop());
+      localStreamRef.current?.getTracks().forEach((track) => {
+        track.stop();
+      });
+
+      localStreamRef.current = null;
     };
   }, []);
 

@@ -2,6 +2,10 @@ import { useState } from "react";
 import axios from "axios";
 import { saveToken } from "../services/authStorage";
 
+const API_URL =
+  import.meta.env.VITE_API_URL ||
+  "http://localhost:5000/api";
+
 const Login = () => {
   const [isSignup, setIsSignup] = useState(false);
 
@@ -29,7 +33,7 @@ const Login = () => {
       setLoading(true);
 
       const response = await axios.post(
-        "http://localhost:5000/api/auth/login",
+        `${API_URL}/auth/login`,
         {
           email,
           password,
@@ -76,7 +80,7 @@ const Login = () => {
       setLoading(true);
 
       const response = await axios.post(
-        "http://localhost:5000/api/auth/register",
+        `${API_URL}/auth/register`,
         {
           name,
           username,

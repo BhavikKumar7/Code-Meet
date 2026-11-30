@@ -22,66 +22,68 @@ const Chat = ({ projectId, token }) => {
   };
 
   useEffect(() => {
-  const socket = new WebSocket(
-    `ws://localhost:1235/?projectId=${projectId}`
-  );
+    const CHAT_URL = import.meta.env.VITE_CHAT_URL;
 
-  socketRef.current = socket;
+    const socket = new WebSocket(
+      `${CHAT_URL}?interviewCode=${interviewCode}&token=${token}`
+    );
 
-  socket.onopen = () => {
-    console.log("Chat WebSocket connected");
-  };
+    socketRef.current = socket;
 
-  socket.onmessage = (event) => {
-    const incomingMessage = JSON.parse(event.data);
+    socket.onopen = () => {
+      console.log("Chat WebSocket connected");
+    };
 
-    setMessages((current) => [...current, incomingMessage]);
-  };
+    socket.onmessage = (event) => {
+      const incomingMessage = JSON.parse(event.data);
 
-  socket.onerror = (error) => {
-    console.error("Chat WebSocket error:", error);
-  };
+      setMessages((current) => [...current, incomingMessage]);
+    };
 
-  socket.onclose = () => {
-    console.log("Chat WebSocket disconnected");
-  };
+    socket.onerror = (error) => {
+      console.error("Chat WebSocket error:", error);
+    };
 
-  return () => {
-    socket.close();
-    socketRef.current = null;
-  };
-}, [projectId]);
+    socket.onclose = () => {
+      console.log("Chat WebSocket disconnected");
+    };
+
+    return () => {
+      socket.close();
+      socketRef.current = null;
+    };
+  }, [projectId]);
 
 
   useEffect(() => {
     loadMessages();
   }, [projectId, token]);
 
-const handleSend = async () => {
-  if (!message.trim() || sending) return;
+  const handleSend = async () => {
+    if (!message.trim() || sending) return;
 
-  try {
-    setSending(true);
+    try {
+      setSending(true);
 
-    const newMessage = await sendProjectMessage(
-      projectId,
-      message,
-      token
-    );
+      const newMessage = await sendProjectMessage(
+        projectId,
+        message,
+        token
+      );
 
-    setMessages((current) => [...current, newMessage]);
+      setMessages((current) => [...current, newMessage]);
 
-    if (socketRef.current?.readyState === WebSocket.OPEN) {
-      socketRef.current.send(JSON.stringify(newMessage));
+      if (socketRef.current?.readyState === WebSocket.OPEN) {
+        socketRef.current.send(JSON.stringify(newMessage));
+      }
+
+      setMessage("");
+    } catch (error) {
+      console.error("Failed to send message:", error);
+    } finally {
+      setSending(false);
     }
-
-    setMessage("");
-  } catch (error) {
-    console.error("Failed to send message:", error);
-  } finally {
-    setSending(false);
-  }
-};
+  };
 
   const handleKeyDown = (event) => {
     if (event.key === "Enter" && !event.shiftKey) {

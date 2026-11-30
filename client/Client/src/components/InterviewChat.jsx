@@ -1,47 +1,133 @@
 import { useEffect, useRef, useState } from "react";
-import { MessageCircle, Send } from "lucide-react";
+import { Send } from "lucide-react";
+
+const CHAT_URL =
+  import.meta.env.VITE_CHAT_URL ||
+  "ws://localhost:5000/chat";
 
 const InterviewChat = ({ roomCode, token }) => {
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState("");
   const [connected, setConnected] = useState(false);
   const [participantCount, setParticipantCount] = useState(1);
+  const [connectionError, setConnectionError] = useState(false);
+
   const socketRef = useRef(null);
   const listRef = useRef(null);
 
+  // Establish interview chat connection.
   useEffect(() => {
-    if (!roomCode || !token) return undefined;
-    const socket = new WebSocket(
-      `ws://localhost:1235/?interviewCode=${encodeURIComponent(roomCode)}&token=${encodeURIComponent(token)}`
-    );
+    if (!roomCode || !token) {
+      setConnected(false);
+      return undefined;
+    }
+
+    let isActive = true;
+
+    setConnected(false);
+    setConnectionError(false);
+    setMessages([]);
+    setParticipantCount(1);
+
+    const socketUrl =
+      `${CHAT_URL}?interviewCode=${encodeURIComponent(roomCode)}` +
+      `&token=${encodeURIComponent(token)}`;
+
+    const socket = new WebSocket(socketUrl);
+
     socketRef.current = socket;
-    socket.addEventListener("open", () => setConnected(true));
-    socket.addEventListener("close", () => setConnected(false));
+
+    socket.addEventListener("open", () => {
+      if (!isActive) return;
+
+      setConnected(true);
+      setConnectionError(false);
+
+      console.log("Interview chat connected");
+    });
+
+    socket.addEventListener("close", () => {
+      if (!isActive) return;
+
+      setConnected(false);
+      console.log("Interview chat disconnected");
+    });
+
+    socket.addEventListener("error", (error) => {
+      if (!isActive) return;
+
+      console.error("Interview chat WebSocket error:", error);
+      setConnectionError(true);
+      setConnected(false);
+    });
+
     socket.addEventListener("message", (event) => {
+      if (!isActive) return;
+
       try {
         const payload = JSON.parse(event.data);
-        if (payload.type === "presence") setParticipantCount(payload.participantCount);
-        if (payload.type === "chat") setMessages((current) => [...current, payload]);
+
+        if (payload.type === "presence") {
+          setParticipantCount(payload.participantCount ?? 1);
+          return;
+        }
+
+        if (payload.type === "chat") {
+          setMessages((current) => [...current, payload]);
+        }
       } catch (error) {
-        console.error("Invalid interview chat message", error);
+        console.error("Invalid interview chat message:", error);
       }
     });
+
     return () => {
-      socket.close();
-      socketRef.current = null;
+      isActive = false;
+
+      if (socket.readyState === WebSocket.OPEN ||
+          socket.readyState === WebSocket.CONNECTING) {
+        socket.close();
+      }
+
+      if (socketRef.current === socket) {
+        socketRef.current = null;
+      }
     };
   }, [roomCode, token]);
 
+  // Automatically scroll to the latest message.
   useEffect(() => {
-    if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
+    if (listRef.current) {
+      listRef.current.scrollTop = listRef.current.scrollHeight;
+    }
   }, [messages]);
 
+  // Send message to the interview chat server.
   const sendMessage = (event) => {
     event.preventDefault();
+
     const message = draft.trim();
-    if (!message || socketRef.current?.readyState !== WebSocket.OPEN) return;
-    socketRef.current.send(JSON.stringify({ type: "chat", message }));
-    setDraft("");
+    const socket = socketRef.current;
+
+    if (
+      !message ||
+      !socket ||
+      socket.readyState !== WebSocket.OPEN
+    ) {
+      return;
+    }
+
+    try {
+      socket.send(
+        JSON.stringify({
+          type: "chat",
+          message,
+        })
+      );
+
+      setDraft("");
+    } catch (error) {
+      console.error("Failed to send interview message:", error);
+    }
   };
 
   return (
@@ -72,12 +158,18 @@ const InterviewChat = ({ roomCode, token }) => {
 
         <span
           style={{
-            color: connected ? "#34d399" : "#fbbf24",
+            color: connected
+              ? "#34d399"
+              : connectionError
+              ? "#f87171"
+              : "#fbbf24",
             fontSize: "11px",
           }}
         >
           {connected
             ? `Connected · ${participantCount}/2`
+            : connectionError
+            ? "Connection failed"
             : "Connecting..."}
         </span>
       </div>
@@ -106,11 +198,9 @@ const InterviewChat = ({ roomCode, token }) => {
               marginTop: "25px",
             }}
           >
-            No messages yet.
-
-            <br />
-
-            Start the interview conversation.
+            {connected
+              ? "No messages yet. Start the interview conversation."
+              : "Waiting for chat connection..."}
           </div>
         ) : (
           messages.map((item, index) => (
@@ -137,7 +227,7 @@ const InterviewChat = ({ roomCode, token }) => {
                     color: "#a5b4fc",
                   }}
                 >
-                  {item.username}
+                  {item.username || "Participant"}
                 </strong>
 
                 <span
@@ -146,13 +236,15 @@ const InterviewChat = ({ roomCode, token }) => {
                     color: "#64748b",
                   }}
                 >
-                  {new Date(item.createdAt).toLocaleTimeString(
-                    [],
-                    {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    }
-                  )}
+                  {item.createdAt
+                    ? new Date(item.createdAt).toLocaleTimeString(
+                        [],
+                        {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        }
+                      )
+                    : ""}
                 </span>
               </div>
 
@@ -189,7 +281,10 @@ const InterviewChat = ({ roomCode, token }) => {
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           maxLength={2000}
-          placeholder="Message..."
+          placeholder={
+            connected ? "Message..." : "Waiting for connection..."
+          }
+          disabled={!connected}
           style={{
             flex: 1,
             minWidth: 0,
@@ -219,8 +314,7 @@ const InterviewChat = ({ roomCode, token }) => {
             borderRadius: "8px",
             color: "white",
             cursor: "pointer",
-            opacity:
-              !connected || !draft.trim() ? 0.5 : 1,
+            opacity: !connected || !draft.trim() ? 0.5 : 1,
           }}
         >
           <Send size={16} />

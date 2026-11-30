@@ -19,6 +19,11 @@ import {
 import CodeEditor from "./CodeEditor";
 import ProjectCollaborationPanel from "./ProjectCollaborationPanel";
 import axios from "axios";
+
+const API_URL =
+    import.meta.env.VITE_API_URL ||
+    "http://localhost:5000/api";
+
 const getLanguageFromFileName = (fileName) => {
     const extension = fileName.split(".").pop()?.toLowerCase();
     const languages = {
@@ -50,34 +55,68 @@ const FileExplorer = ({ projectId, token }) => {
     const collaboratorCount = activeUsers.length;
     const [isCollaborationOpen, setIsCollaborationOpen] = useState(true);
     useEffect(() => {
+        let isMounted = true;
+
         const loadFiles = async () => {
+            setFiles([]);
+            setSelectedFile(null);
+            setOutput("");
+            setSaveStatus("");
+
             try {
-                const projectFiles = await getProjectFiles(projectId, token);
+                const projectFiles = await getProjectFiles(
+                    projectId,
+                    token
+                );
+
+                if (!isMounted) return;
+
                 setFiles(projectFiles);
+
                 if (projectFiles.length > 0) {
                     setSelectedFile(projectFiles[0]);
                 }
             } catch (error) {
+                if (!isMounted) return;
+
                 console.error("Failed to load project files:", error);
             }
         };
+
         loadFiles();
+
+        return () => {
+            isMounted = false;
+        };
     }, [projectId, token]);
+
     const handleCreateFile = async () => {
-        if (!fileName.trim()) {
+        const trimmedName = fileName.trim();
+
+        if (!trimmedName) return;
+
+        const alreadyExists = files.some(
+            (file) =>
+                file.name.toLowerCase() === trimmedName.toLowerCase()
+        );
+
+        if (alreadyExists) {
+            console.error("A file with this name already exists.");
             return;
         }
+
         try {
             const newFile = await createProjectFile(
                 projectId,
                 {
-                    name: fileName,
-                    path: fileName,
-                    language: getLanguageFromFileName(fileName),
+                    name: trimmedName,
+                    path: trimmedName,
+                    language: getLanguageFromFileName(trimmedName),
                     content: "",
                 },
-                token,
+                token
             );
+
             setFiles((currentFiles) => [...currentFiles, newFile]);
             setSelectedFile(newFile);
             setFileName("");
@@ -86,6 +125,7 @@ const FileExplorer = ({ projectId, token }) => {
             console.error("Failed to create file:", error);
         }
     };
+
     const handleSaveFile = async () => {
         if (!selectedFile) {
             return;
@@ -121,15 +161,16 @@ const FileExplorer = ({ projectId, token }) => {
             setIsSaving(false);
         }
     };
+
     const handleRunCode = async () => {
-        if (!selectedFile) {
-            return;
-        }
+        if (!selectedFile || isRunning) return;
+
         setIsRunning(true);
         setOutput("");
+
         try {
             const response = await axios.post(
-                "http://localhost:5000/api/code/run",
+                `${API_URL}/code/run`,
                 {
                     code: selectedFile.content,
                     language: selectedFile.language || "java",
@@ -140,24 +181,32 @@ const FileExplorer = ({ projectId, token }) => {
                     headers: {
                         Authorization: `Bearer ${token}`,
                     },
-                },
+                }
             );
+
             const result = response.data;
+
             if (result.error) {
                 setOutput(result.error);
             } else {
                 setOutput(
-                    `${result.output || "(no output)"}\n\nExecution time: ${result.executionTime
-                    } ms`,
+                    `${result.output || "(no output)"}\n\nExecution time: ${result.executionTime ?? "N/A"
+                    } ms`
                 );
             }
         } catch (error) {
             console.error("Failed to run code:", error);
-            setOutput("Failed to execute code.");
+
+            setOutput(
+                error.response?.data?.message ||
+                error.response?.data?.error ||
+                "Failed to execute code."
+            );
         } finally {
             setIsRunning(false);
         }
     };
+
     return (
         <div
             style={{
